@@ -1,6 +1,7 @@
 // Copyright (c) 2024 Kichikuou <KichikuouChrome@gmail.com>
 // Licensed under the MIT License. See the LICENSE file for details.
 
+import { canDecode } from './zip.js';
 import type { ZipFile } from './zip.js';
 import { dictionary } from './strings.js';
 
@@ -83,14 +84,44 @@ export function concatBuffers(parts: Uint8Array<ArrayBuffer>[]): Uint8Array<Arra
     return result;
 }
 
+export type GameEncoding = 'sjis' | 'gbk';
+
 export type GameIni = { iniPath: string, gameName: string };
 
 export async function loadGameIni(files: ZipFile[]): Promise<GameIni | null> {
     const iniFile = files.find(f => f.name.match(/(^|\/)(System40|AliceStart)\.ini$/i));
     if (!iniFile) return null;
-    const ini = new TextDecoder('shift_jis', { fatal: true }).decode(await iniFile.extract());
+    const rcPath = iniFile.name.replace(/[^/]*$/, '.xsys4rc');
+    const rcFile = files.find(f => f.name === rcPath);
+    const rc = rcFile ? parseXsys4rc(await rcFile.extract()) : new Map();
+    const bytes = await iniFile.extract();
+    const encoding = detectEncoding(bytes, rc.get('encoding'));
+    const ini = new TextDecoder(encoding === 'gbk' ? 'gbk' : 'shift_jis').decode(bytes);
     const match = ini.match(/^GameName\s*=\s*"(.*)"/m);
     if (!match) return null;
     const gameName = match[1];
     return { iniPath: iniFile.name, gameName };
+}
+
+// Decides the encoding of a game from the content of its INI file. `rcEncoding`
+// is the value of the encoding setting in .xsys4rc, which takes precedence.
+export function detectEncoding(iniBytes: Uint8Array, rcEncoding?: string): GameEncoding {
+    if (rcEncoding !== undefined)
+        return rcEncoding.toLowerCase() === 'gbk' ? 'gbk' : 'sjis';
+    // Shift_JIS is tried first, because Shift_JIS text is often also valid GBK (as garbage),
+    // but GBK text rarely is valid Shift_JIS.
+    return !canDecode(iniBytes, 'shift_jis') && canDecode(iniBytes, 'gbk') ? 'gbk' : 'sjis';
+}
+
+// Reads string settings (`name = "value"`) from the content of a .xsys4rc file.
+export function parseXsys4rc(bytes: Uint8Array): Map<string, string> {
+    // Setting names are ASCII; values and comments may use a legacy encoding.
+    // Latin-1 decodes each byte to one character, so ASCII characters are preserved.
+    const text = new TextDecoder('latin1').decode(bytes);
+    const settings = new Map<string, string>();
+    for (const line of text.split(/\r?\n/)) {
+        const match = line.match(/^\s*([\w-]+)\s*=\s*"([^"]*)"\s*(?:(?:;|\/\/).*)?$/);
+        if (match) settings.set(match[1], match[2]);
+    }
+    return settings;
 }

@@ -1,10 +1,38 @@
 import * as fsPromises from 'node:fs/promises';
 import subsetFont from 'subset-font';
 
-export async function makeSjisSubset(input, output) {
+async function makeSubset(input, output, chars) {
   const font = Buffer.from(await fsPromises.readFile(input));
-  const subset = await subsetFont(font, sjisChars, { targetFormat: 'truetype' });
+  const subset = await subsetFont(font, chars, { targetFormat: 'truetype' });
   await fsPromises.writeFile(output, subset);
+}
+
+export async function makeSjisSubset(input, output) {
+  await makeSubset(input, output, sjisChars);
+}
+
+export async function makeGbkSubset(input, output) {
+  await makeSubset(input, output, gbkChars());
+}
+
+// Returns all characters representable in GBK, by decoding every double-byte code.
+function gbkChars() {
+  const decoder = new TextDecoder('gbk', { fatal: true });
+  let chars = '';
+  for (let c = 0x20; c < 0x7f; c++) {
+    chars += String.fromCharCode(c);
+  }
+  for (let lead = 0x81; lead <= 0xfe; lead++) {
+    for (let trail = 0x40; trail <= 0xfe; trail++) {
+      if (trail === 0x7f) continue;
+      try {
+        const ch = decoder.decode(new Uint8Array([lead, trail]));
+        // Skip user-defined areas mapped to the Private Use Area.
+        if (ch < '\ue000' || ch > '\uf8ff') chars += ch;
+      } catch (e) {}
+    }
+  }
+  return chars;
 }
 
 const sjisChars = `

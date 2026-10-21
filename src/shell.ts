@@ -2,7 +2,8 @@
 // Licensed under the MIT License. See the LICENSE file for details.
 
 import type { MainModule as XSys4Module } from './xsystem4.js';
-import { $, addToast, isAppleDevice } from './utils.js';
+import { $, OPFS_GAMEDIR, addToast, detectEncoding, isAppleDevice, parseXsys4rc } from './utils.js';
+import type { GameEncoding } from './utils.js';
 import { Audio } from './audio.js';
 import { InputString } from './input.js';
 import { dictionary } from './strings.js';
@@ -53,6 +54,31 @@ async function create_xsystem4(preRun : (m : XSys4Module) => Promise<void>) {
     return xsystem4_factory(module);
 }
 
+// Reads the game's INI and .xsys4rc files in OPFS, and returns the game's
+// encoding and the settings in .xsys4rc.
+async function readGameConfig(): Promise<{ encoding: GameEncoding, rc: Map<string, string> }> {
+    let iniBytes: Uint8Array | null = null;
+    let rc = new Map<string, string>();
+    try {
+        const root = await navigator.storage.getDirectory();
+        const gameDir = await root.getDirectoryHandle(OPFS_GAMEDIR);
+        for await (const [name, handle] of gameDir.entries()) {
+            if (handle.kind !== 'file') continue;
+            if (/^(System40|AliceStart)\.ini$/i.test(name)) {
+                const file = await (handle as FileSystemFileHandle).getFile();
+                iniBytes = new Uint8Array(await file.arrayBuffer());
+            } else if (name === '.xsys4rc') {
+                const file = await (handle as FileSystemFileHandle).getFile();
+                rc = parseXsys4rc(new Uint8Array(await file.arrayBuffer()));
+            }
+        }
+    } catch (e) {
+        console.warn('Failed to read game config', e);
+    }
+    const encoding = iniBytes ? detectEncoding(iniBytes, rc.get('encoding')) : 'sjis';
+    return { encoding, rc };
+}
+
 export class Shell {
     private audio = new Audio();
     input = new InputString();
@@ -74,15 +100,22 @@ export class Shell {
     }
 
     private async loadFonts() {
-        const gothic = 'fonts/VL-Gothic-Regular-SJIS.ttf';
-        const mincho = 'fonts/HanaMinA-SJIS.ttf';
-        for (const font of [gothic, mincho]) {
+        const { encoding, rc } = await readGameConfig();
+        let fonts;
+        if (encoding === 'gbk') {
+            this.m.arguments!.push('--encoding', 'gbk');
+            fonts = { gothic: 'fonts/NotoSansSC-Regular-GBK.otf', mincho: 'fonts/NotoSerifSC-Regular-GBK.otf' };
+        } else {
+            fonts = { gothic: 'fonts/VL-Gothic-Regular-SJIS.ttf', mincho: 'fonts/HanaMinA-SJIS.ttf' };
+        }
+        for (const [type, font] of Object.entries(fonts)) {
+            // Command-line options override .xsys4rc, so don't pass fonts that .xsys4rc sets.
+            if (rc.has(`font-${type}`)) continue;
             const resp = await fetch(font);
             const buffer = new Uint8Array(await resp.arrayBuffer());
             this.fonts.push({ path: font, file: buffer });
+            this.m.arguments!.push(`--font-${type}`, font);
         }
-        this.m.arguments!.push('--font-gothic', gothic);
-        this.m.arguments!.push('--font-mincho', mincho);
     }
 
     resumeAudioContext() {

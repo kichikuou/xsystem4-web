@@ -9,6 +9,15 @@ const METHOD_DEFLATE = 8;
 const DOS_ATTR_DIRECTORY = 0x10;
 const DOS_ATTR_ARCHIVE = 0x20;
 
+export function canDecode(bytes: Uint8Array, encoding: string): boolean {
+    try {
+        new TextDecoder(encoding, { fatal: true }).decode(bytes);
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
 class ZipError extends Error {
     constructor(message?: string) {
         super(message);
@@ -45,7 +54,7 @@ export class ZipFile {
         const fileNameLength = v.getUint16(28, true);
         this.fileOffset = v.getUint32(42, true);
         const fileNameBytes = cde.subarray(46, 46 + fileNameLength);
-        const encoding = this.guessPathEncoding(versionMadeBy);
+        const encoding = this.guessPathEncoding(versionMadeBy, fileNameBytes);
         try {
             this.name = new TextDecoder(encoding, { fatal: true }).decode(fileNameBytes);
         } catch (e) {
@@ -66,10 +75,12 @@ export class ZipFile {
         }
     }
 
-    guessPathEncoding(versionMadeBy: number): string {
+    guessPathEncoding(versionMadeBy: number, fileNameBytes: Uint8Array): string {
         if (this.gpbf & GPBF_UTF8) return 'utf-8';
         const os = versionMadeBy >> 8;
         if (os === OS_UNIX) return 'utf-8';
+        // Names in ZIPs created on Chinese Windows are encoded in GBK.
+        if (!canDecode(fileNameBytes, 'shift_jis') && canDecode(fileNameBytes, 'gbk')) return 'gbk';
         return 'shift_jis';
     }
 
