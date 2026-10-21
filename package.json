@@ -13,11 +13,11 @@
   "author": "kichikuou <KichikuouChrome@gmail.com>",
   "devDependencies": {
     "esbuild": "^0.25.11",
+    "subset-font": "~2.8.0",
     "typescript": "^5.9.3"
   },
   "dependencies": {
     "@picocss/pico": "^2.0.6",
-    "@types/gtag.js": "^0.0.19",
-    "subset-font": "^2.3.0"
+    "@types/gtag.js": "^0.0.19"
   }
 }
